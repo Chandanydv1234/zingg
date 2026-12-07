@@ -4,3 +4,5 @@ env:
     value: 'false'
   - name: 'ZINGG_JAR_VOLUME'
     valueFrom: volume
+  - name: 'ZINGG_ALLOWED_CLUSTER_IDS'
+    value: '1125-112459-jfsqwg7l'
