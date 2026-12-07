@@ -1,8 +1,10 @@
 import os
 import streamlit as st
+from databricks.sdk import WorkspaceClient
 from utils.db_client import (
     get_workspace_client, list_clusters, check_jar_installed,
     install_jar, restart_cluster, restart_running_cluster, deploy_notebook_set,
+    get_current_user_email, _user_can_manage_cluster,
 )
 
 st.set_page_config(page_title="Get Started", layout="wide")
@@ -31,6 +33,14 @@ Set up a cluster and notebook, then run Zingg the way you always have.
 """)
 
 w = get_workspace_client()
+user_w = WorkspaceClient(host=w.config.host,
+                         token=st.context.headers.get("X-Forwarded-Access-Token", ""),
+                         auth_type="pat")
+user_email = get_current_user_email()
+if not user_email:
+    st.error("Could not determine your identity; cannot authorize cluster actions.")
+    st.stop()
+acting_user = get_current_user_email()
 
 with st.expander("Before you start"):
     st.markdown("""
@@ -42,9 +52,18 @@ with st.expander("Before you start"):
 st.divider()
 st.subheader("1. Select your cluster")
 
-clusters = list_clusters(w)
+allowed_cluster_ids = {
+    cluster_id.strip()
+    for cluster_id in os.getenv("ZINGG_ALLOWED_CLUSTER_IDS", "").split(",")
+    if cluster_id.strip()
+}
+if not allowed_cluster_ids:
+    st.error("No clusters have been authorized for this app. Ask an administrator to configure ZINGG_ALLOWED_CLUSTER_IDS.")
+    st.stop()
+
+clusters = [c for c in list_clusters(w, user_email) if c["cluster_id"] in allowed_cluster_ids]
 if not clusters:
-    st.error("No clusters visible to this app / user.")
+    st.error("No authorized clusters are available.")
     st.stop()
 
 cluster_labels = [f"{c['name']} ({c['cluster_id']}), {c['state']}" for c in clusters]
@@ -81,6 +100,11 @@ jar_filename = f"zingg-{JAR_VERSION}.jar"
 jar_path = f"{jar_folder.rstrip('/')}/{jar_filename}"
 st.caption(f"Will be installed as: `{jar_path}`")
 
+def _require_manage(cid):
+    if not _user_can_manage_cluster(w, cid, user_email):
+        st.error("You are not authorized to manage this cluster.")
+        st.stop()
+
 col1, col2 = st.columns(2)
 with col1:
     if st.button("Check if JAR is installed"):
@@ -96,11 +120,12 @@ with col1:
 
 with col2:
     if st.button("Install bundled JAR", type="primary"):
+        _require_manage(cluster_id)
         try:
             bundled_jar_local_path = os.path.join(
                 os.path.dirname(os.path.dirname(os.path.abspath(__file__))), JAR_RELATIVE_PATH
             )
-            install_jar(w, cluster_id, jar_path, bundled_jar_local_path=bundled_jar_local_path)
+            install_jar(w, cluster_id, jar_path, bundled_jar_local_path=bundled_jar_local_path, acting_user=acting_user)
             st.success(f"Uploaded app's bundled JAR (v{JAR_VERSION}) to {jar_path} and requested install.")
             st.info("A cluster restart may be required for the JAR to load. Use the restart button below if needed.")
         except Exception as e:
@@ -109,8 +134,9 @@ with col2:
 col_a, col_b = st.columns(2)
 with col_a:
     if st.button("Start cluster (if not already running)"):
+        _require_manage(cluster_id)
         try:
-            action = restart_cluster(w, cluster_id)
+            action = restart_cluster(user_w, cluster_id, acting_user=acting_user)
             st.success(f"Cluster {action}. It may take a few minutes to become available.")
         except Exception as e:
             st.error(f"Could not start cluster: {e}")
@@ -122,8 +148,9 @@ with col_b:
         if not confirm_restart:
             st.error("Check the box above to confirm before restarting.")
         else:
+            _require_manage(cluster_id)
             try:
-                action = restart_running_cluster(w, cluster_id)
+                action = restart_running_cluster(user_w, cluster_id)
                 st.success(f"Cluster {action}.")
             except Exception as e:
                 st.error(f"Could not restart cluster: {e}")
@@ -153,7 +180,7 @@ if "notebook_paths" not in st.session_state:
 if st.button("Get notebooks", type="primary"):
     try:
         app_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        results = deploy_notebook_set(w, app_dir, BUNDLED_NOTEBOOKS, deploy_folder)
+        results = deploy_notebook_set(user_w, app_dir, BUNDLED_NOTEBOOKS, deploy_folder)
 
         for r in results:
             if r["error"]:
