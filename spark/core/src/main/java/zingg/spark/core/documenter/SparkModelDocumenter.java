@@ -1,5 +1,8 @@
 package zingg.spark.core.documenter;
 
+import java.io.IOException;
+import java.io.Writer;
+
 import org.apache.spark.sql.Column;
 import org.apache.spark.sql.Dataset;
 import org.apache.spark.sql.Row;
@@ -29,6 +32,16 @@ public class SparkModelDocumenter extends ModelDocumenter<SparkSession, Dataset<
 	@Override
 	public RowWrapper<Row> getRowWrapper(Version v) {
 		return new SparkRowWrapper(v);
+	}
+
+	@Override
+	protected Writer getDocumentWriter(String fileName) throws IOException {
+		return SparkDocumentFileHelper.getWriter(getContext().getSession(), fileName);
+	}
+
+	@Override
+	protected void createDir(String dirName) throws IOException {
+		SparkDocumentFileHelper.createDir(getContext().getSession(), dirName);
 	}
 
 }

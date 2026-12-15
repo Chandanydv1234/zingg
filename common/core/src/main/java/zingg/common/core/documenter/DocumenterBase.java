@@ -2,6 +2,7 @@ package zingg.common.core.documenter;
 
 import java.io.File;
 import java.io.FileWriter;
+import java.io.IOException;
 import java.io.Writer;
 import java.util.Map;
 
@@ -59,15 +60,35 @@ public abstract class DocumenterBase<S,D,R,C,T> extends ZinggBase<S,D,R,C,T>{
 		try {
 			Configuration cfg = getTemplateConfig();
 			Template temp = cfg.getTemplate(template);
-			Writer file = new FileWriter(new File(fileName));
-			temp.process(root, file);
-			file.close();
+			try (Writer file = getDocumentWriter(fileName)) {
+				temp.process(root, file);
+			}
 		} catch (Exception e) {
 			throw new ZinggClientException("Error while writing document " + fileName, e);
 		}
 	}
 
-	public void checkAndCreateDir(String dirName) {
+	/**
+	 * Opens the writer for a document. The default writes to the local file system.
+	 * Engines override this to write through their own file system, for example
+	 * cloud storage or Databricks Volumes, where local file writes are not allowed.
+	 */
+	protected Writer getDocumentWriter(String fileName) throws IOException {
+		return new FileWriter(new File(fileName));
+	}
+
+	public void checkAndCreateDir(String dirName) throws ZinggClientException {
+		try {
+			createDir(dirName);
+		} catch (IOException e) {
+			throw new ZinggClientException("Error while creating directory " + dirName, e);
+		}
+	}
+
+	/**
+	 * Creates the directory if it does not exist. The default uses the local file system.
+	 */
+	protected void createDir(String dirName) throws IOException {
 		File directory = new File(dirName);
 		if (!directory.exists()) {
 			directory.mkdirs();
